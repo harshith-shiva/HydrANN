@@ -1,5 +1,6 @@
 package com.hydrann.ui;
 
+import com.hydrann.AppPaths;
 import javafx.application.Application;
 
 /**
@@ -16,6 +17,7 @@ public final class Launcher {
     private Launcher() {}
 
     public static void main(String[] args) {
+        AppPaths.redirectLogsWhenInstalled();
         Application.launch(HydraApp.class, args);
     }
 }

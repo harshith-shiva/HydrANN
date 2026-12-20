@@ -4,7 +4,9 @@ import ai.djl.huggingface.tokenizers.Encoding;
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
 import ai.onnxruntime.*;
 
-import java.nio.file.Paths;
+import com.hydrann.AppPaths;
+
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -19,24 +21,27 @@ public class MiniLMEmbedder implements AutoCloseable {
         // Load ONNX environment
         environment = OrtEnvironment.getEnvironment();
 
+        // Resolve model and tokenizer paths through AppPaths
+        Path modelPath = AppPaths.modelDir()
+                .resolve("onnx")
+                .resolve("model.onnx");
+
+        Path tokenizerPath = AppPaths.modelDir()
+                .resolve("tokenizer.json");
+
         // Load MiniLM ONNX model
         session = environment.createSession(
-                "models/all-MiniLM-L6-v2/onnx/model.onnx",
+                modelPath.toString(),
                 new OrtSession.SessionOptions()
         );
 
         // Load Hugging Face tokenizer
-        tokenizer = HuggingFaceTokenizer.newInstance(
-                Paths.get("models/all-MiniLM-L6-v2/tokenizer.json")
-        );
+        tokenizer = HuggingFaceTokenizer.newInstance(tokenizerPath);
     }
 
     public float[] embed(String text) throws Exception {
 
-        // -----------------------------------------
         // 1. TOKENIZE
-        // -----------------------------------------
-
         Encoding encoding = tokenizer.encode(text);
 
         long[] inputIds = encoding.getIds();
@@ -48,10 +53,7 @@ public class MiniLMEmbedder implements AutoCloseable {
         long[][] attentionMaskBatch = {attentionMask};
         long[][] typeIdsBatch = {typeIds};
 
-        // -----------------------------------------
         // 2. CREATE ONNX INPUTS
-        // -----------------------------------------
-
         Map<String, OnnxTensor> inputs = new HashMap<>();
 
         inputs.put(
@@ -69,35 +71,23 @@ public class MiniLMEmbedder implements AutoCloseable {
                 OnnxTensor.createTensor(environment, typeIdsBatch)
         );
 
-        // -----------------------------------------
         // 3. RUN MINILM
-        // -----------------------------------------
-
         try (OrtSession.Result result = session.run(inputs)) {
 
-            // Model output:
-            // [batch_size, sequence_length, 384]
-
+            // Model output: [batch_size, sequence_length, 384]
             float[][][] lastHiddenState =
                     (float[][][]) result.get(0).getValue();
 
-            // -----------------------------------------
             // 4. MEAN POOLING
-            // -----------------------------------------
-
             float[] embedding =
                     meanPool(lastHiddenState, attentionMask);
 
-            // -----------------------------------------
             // 5. NORMALIZATION
-            // -----------------------------------------
-
             normalize(embedding);
 
             return embedding;
         }
         finally {
-
             // Release ONNX tensors
             for (OnnxTensor tensor : inputs.values()) {
                 tensor.close();

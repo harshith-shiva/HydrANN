@@ -1,9 +1,11 @@
 package com.hydrann.ui;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
@@ -49,6 +51,11 @@ final class DemoBackend implements SearchBackend {
                     "Free fall: all objects near the surface of the earth accelerate downward at about 9.8 metres per second squared "
                             + "when air resistance is ignored, so a heavy and a light object land together."));
 
+    private final List<DocInfo> docs = new CopyOnWriteArrayList<>(List.of(
+            new DocInfo("200-Science-Facts-to-Know.pdf", DIR + "200-Science-Facts-to-Know.pdf", 31, 11),
+            new DocInfo("ncert_science.pdf", DIR + "ncert_science.pdf", 94, 22),
+            new DocInfo("physics-motion-notes.pdf", DIR + "physics-motion-notes.pdf", 27, 9)));
+
     private Consumer<String> listener = s -> {};
 
     @Override
@@ -76,15 +83,37 @@ final class DemoBackend implements SearchBackend {
 
     @Override
     public IndexInfo indexInfo() {
-        return new IndexInfo(3, 152, 450, "HNSW", "hnsw(M=16,efC=100,efS=50)", "MiniLM (384d)");
+        int active = docs.stream().mapToInt(DocInfo::chunks).sum();
+        return new IndexInfo(docs.size(), active, active + 298, "HNSW", "hnsw(M=16,efC=100,efS=50)", "MiniLM (384d)");
     }
 
     @Override
     public List<DocInfo> documents() {
-        return List.of(
-                new DocInfo("200-Science-Facts-to-Know.pdf", DIR + "200-Science-Facts-to-Know.pdf", 31, 11),
-                new DocInfo("ncert_science.pdf", DIR + "ncert_science.pdf", 94, 22),
-                new DocInfo("physics-motion-notes.pdf", DIR + "physics-motion-notes.pdf", 27, 9));
+        return new ArrayList<>(docs);
+    }
+
+    @Override
+    public AddResult addDocuments(List<Path> files) {
+        int added = 0;
+        List<String> skipped = new ArrayList<>();
+        for (Path f : files) {
+            String name = f.getFileName().toString();
+            if (!name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+                skipped.add(name + " (not a PDF)");
+            } else if (docs.stream().anyMatch(d -> d.fileName().equals(name))) {
+                skipped.add(name + " (already in the library)");
+            } else {
+                docs.add(new DocInfo(name, DIR + name, 12 + Math.abs(name.hashCode() % 30), 4 + Math.abs(name.hashCode() % 9)));
+                added++;
+            }
+        }
+        return new AddResult(added, skipped);
+    }
+
+    @Override
+    public String deleteDocument(String path) {
+        docs.removeIf(d -> d.path().equals(path));
+        return "moved to the Recycle Bin";
     }
 
     @Override

@@ -1,5 +1,6 @@
 package com.hydrann.ui;
 
+import com.hydrann.AppPaths;
 import com.hydrann.annheads.BruteForceHead;
 import com.hydrann.annheads.Neighbor;
 import com.hydrann.controller.HydraConfig;
@@ -20,6 +21,8 @@ import com.hydrann.persistence.PersistentVectorStore;
 import com.hydrann.persistence.VectorMetadata;
 import com.hydrann.vectorstore.SearchResult;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -27,6 +30,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -35,8 +39,8 @@ import java.util.function.Consumer;
 public final class LiveBackend implements SearchBackend {
 
     private static final int DIM = 384;
-    private static final Path RAW_DOCS = Path.of("data/raw-docs");
-    private static final Path INDEX_DIR = Path.of("data/persisted-index");
+    private static final Path RAW_DOCS = AppPaths.rawDocs();
+    private static final Path INDEX_DIR = AppPaths.indexDir();
     private static final long INFO_TTL_MS = 2_000;
 
     private record Snapshot(long at, int documents, int active, int stored, List<DocInfo> docs) {}
@@ -65,6 +69,9 @@ public final class LiveBackend implements SearchBackend {
         PersistentVectorStore store = null;
         HydraController hydra = null;
         try {
+            Files.createDirectories(RAW_DOCS);          // first run of an installed app: the folders do not exist yet
+            Files.createDirectories(INDEX_DIR);
+
             progress.accept("Loading the embedding model...");
             embedder = new MiniLMEmbedder();
 
@@ -146,6 +153,98 @@ public final class LiveBackend implements SearchBackend {
                 s.avgLatencyUs(), s.p95LatencyUs(), s.bruteAvgUs(), s.speedup(),
                 s.memoryBytes(), s.activeSinceMs(), s.promotions(), s.competitions(), s.tunings(),
                 s.lastDecision(), s.lastDecisionAtMs(), s.scoreboard(), s.recentEvents());
+    }
+
+    @Override
+    public AddResult addDocuments(List<Path> files) throws Exception {
+        Files.createDirectories(RAW_DOCS);
+        Path root = RAW_DOCS.toAbsolutePath().normalize();
+        int added = 0;
+        List<String> skipped = new ArrayList<>();
+        for (Path src : files) {
+            String name = src.getFileName().toString();
+            if (!name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+                skipped.add(name + " (not a PDF)");
+                continue;
+            }
+            if (!Files.isRegularFile(src)) {
+                skipped.add(name + " (not found)");
+                continue;
+            }
+            if (src.toAbsolutePath().normalize().startsWith(root)) {
+                skipped.add(name + " (already in the library)");
+                continue;
+            }
+            Path same = identicalExisting(src);
+            if (same != null) {
+                skipped.add(name + " (same as " + same.getFileName() + ")");
+                continue;
+            }
+            Files.copy(src, uniqueTarget(name));
+            added++;
+        }
+        if (added > 0) rescan();
+        return new AddResult(added, skipped);
+    }
+
+    @Override
+    public String deleteDocument(String path) throws Exception {
+        Path target = Path.of(path).toAbsolutePath().normalize();
+        Path root = RAW_DOCS.toAbsolutePath().normalize();
+        if (!target.startsWith(root)) {
+            throw new IOException("Refusing to delete a file outside " + root);
+        }
+        String how;
+        if (!Files.exists(target)) {
+            how = "was already gone from disk";
+        } else if (moveToTrash(target)) {
+            how = "moved to the Recycle Bin";
+        } else {
+            Files.delete(target);
+            how = "deleted from disk";
+        }
+        rescan();
+        return how;
+    }
+
+    /** A free file name in the library: "notes.pdf", then "notes (2).pdf", and so on. */
+    private static Path uniqueTarget(String name) {
+        Path t = RAW_DOCS.resolve(name);
+        if (!Files.exists(t)) return t;
+        String base = name.substring(0, name.length() - 4);
+        for (int i = 2; ; i++) {
+            Path c = RAW_DOCS.resolve(base + " (" + i + ").pdf");
+            if (!Files.exists(c)) return c;
+        }
+    }
+
+    /** An existing library PDF with exactly the same bytes, or null. */
+    private static Path identicalExisting(Path src) throws IOException {
+        if (!Files.isDirectory(RAW_DOCS)) return null;
+        long size = Files.size(src);
+        try (var stream = Files.list(RAW_DOCS)) {
+            for (Path p : (Iterable<Path>) stream::iterator) {
+                if (Files.isRegularFile(p)
+                        && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".pdf")
+                        && Files.size(p) == size
+                        && Files.mismatch(p, src) == -1L) {
+                    return p;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean moveToTrash(Path p) {
+        try {
+            if (java.awt.Desktop.isDesktopSupported()) {
+                java.awt.Desktop d = java.awt.Desktop.getDesktop();
+                if (d.isSupported(java.awt.Desktop.Action.MOVE_TO_TRASH)) return d.moveToTrash(p.toFile());
+            }
+        } catch (RuntimeException | LinkageError e) {
+            // headless or unsupported platform: the caller falls back to a plain delete
+        }
+        return false;
     }
 
     @Override

@@ -93,3 +93,7 @@ models/
 
 # If you later decide to commit model metadata/config,
 # explicitly force-add individual files with git add -f
+
+target/
+build-input/
+dist/

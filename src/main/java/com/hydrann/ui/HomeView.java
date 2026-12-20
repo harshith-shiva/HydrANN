@@ -1,6 +1,7 @@
 package com.hydrann.ui;
 
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.concurrent.Task;
 import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
@@ -156,9 +157,11 @@ final class HomeView extends VBox {
 
         StackPane banner = new StackPane(sky, grass, ground, content);
         StackPane.setAlignment(grass, Pos.BOTTOM_CENTER);
-        banner.setMinHeight(150);
-        banner.setPrefHeight(150);
-        banner.setMaxHeight(150);
+        banner.prefHeightProperty().bind(Bindings.max(112.0, Bindings.min(150.0, heightProperty().multiply(0.18))));
+        banner.minHeightProperty().bind(banner.prefHeightProperty());
+        banner.maxHeightProperty().bind(banner.prefHeightProperty());
+        mascot.setSmooth(true);
+        mascot.fitHeightProperty().bind(banner.prefHeightProperty().subtract(30));
         banner.getStyleClass().add("banner");
         return banner;
     }
@@ -230,7 +233,10 @@ final class HomeView extends VBox {
     private Node buildResultsArea() {
         Region dot = new Region();
         dot.getStyleClass().add("dot");
-        HBox header = new HBox(10, PixelKit.sprite("icon_doc"), PixelKit.label("Search Results", "panel-heading"),
+        Label heading = PixelKit.label("Search Results", "panel-heading");
+        heading.setMinWidth(Region.USE_PREF_SIZE);
+        matchesLabel.setMinWidth(Region.USE_PREF_SIZE);
+        HBox header = new HBox(10, PixelKit.sprite("icon_doc"), heading,
                 dot, matchesLabel, PixelKit.hGrow(), sortDropdown);
         header.setAlignment(Pos.CENTER_LEFT);
         sortDropdown.setOnChange(v -> renderHits());
@@ -280,7 +286,7 @@ final class HomeView extends VBox {
     private Node buildRightColumn() {
         HBox head = new HBox(10, PixelKit.sprite("icon_chart"), PixelKit.label("Index Status", "panel-heading"));
         head.setAlignment(Pos.CENTER_LEFT);
-        VBox status = new VBox(8, head,
+        VBox status = new VBox(4, head,
                 statRow("icon_doc", "Documents", statDocs),
                 statRow("icon_nodes", "Active Vectors", statVectors),
                 statRow("icon_stack", "Index Type", statType),
@@ -327,7 +333,8 @@ final class HomeView extends VBox {
             ground.getChildren().add(v);
         }
 
-        ImageView mascot = PixelKit.sprite("mascot_190");
+        ImageView mascot = PixelKit.sprite("mascot_230");
+        mascot.setSmooth(true);
         StackPane.setAlignment(mascot, Pos.BOTTOM_LEFT);
         StackPane.setMargin(mascot, new Insets(0, 0, 12, 14));
 
@@ -351,7 +358,9 @@ final class HomeView extends VBox {
         StackPane panel = new StackPane(decor, grass, ground, mascot, sp1, sp2, bubbleBox);
         StackPane.setAlignment(grass, Pos.BOTTOM_CENTER);
         panel.getStyleClass().addAll("pixel-panel", "sky-panel");
-        panel.setMinHeight(215);
+        panel.setMinHeight(150);
+        panel.setPrefHeight(264);
+        mascot.fitHeightProperty().bind(Bindings.min(200.0, panel.heightProperty().subtract(34)));
         return panel;
     }
 

@@ -15,20 +15,27 @@ import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.TransferMode;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
 import javafx.util.Duration;
 
+import java.io.File;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -49,6 +56,7 @@ public class HydraApp extends Application {
 
     private Stage stage;
     private HomeView home;
+    private ScrollPane homeHost;
     private LibraryView library;
     private IndexLabView lab;
     private SettingsView settings;
@@ -57,6 +65,8 @@ public class HydraApp extends Application {
     private final ToggleGroup navGroup = new ToggleGroup();
     private final Label toast = new Label();
     private final PauseTransition toastTimer = new PauseTransition(Duration.seconds(6));
+    private final StackPane dialogLayer = new StackPane();
+    private final Label dropHint = new Label("Drop PDFs here to add them to your library");
     private String currentTarget = "home";
     private Timeline poller;
 
@@ -69,8 +79,17 @@ public class HydraApp extends Application {
         ctx.host = getHostServices();
         ctx.toast = this::showToast;
         ctx.rescan = this::rescan;
+        ctx.pickFiles = this::pickFiles;
+        ctx.addFiles = this::addFiles;
+        ctx.deleteDoc = this::deleteDoc;
 
         home = new HomeView(ctx);
+        // On short windows the whole Home page scrolls instead of being cut off.
+        homeHost = new ScrollPane(home);
+        homeHost.setFitToWidth(true);
+        homeHost.setFitToHeight(true);
+        homeHost.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        homeHost.getStyleClass().add("pixel-scroll");
         library = new LibraryView(ctx);
         lab = new IndexLabView();
         settings = new SettingsView(ctx);
@@ -132,16 +151,45 @@ public class HydraApp extends Application {
             stage.setHeight(Math.max(stage.getMinHeight(), e.getScreenY() - stage.getY() + 8));
         });
 
-        StackPane root = new StackPane(frame, toast, grip);
+        dropHint.getStyleClass().add("toast");
+        dropHint.setVisible(false);
+        dropHint.setMouseTransparent(true);
+        dialogLayer.getStyleClass().add("dialog-scrim");
+        dialogLayer.setVisible(false);
+
+        StackPane root = new StackPane(frame, toast, grip, dropHint, dialogLayer);
+        root.setOnDragEntered(e -> {
+            if (e.getDragboard().hasFiles()) dropHint.setVisible(true);
+        });
+        root.setOnDragExited(e -> dropHint.setVisible(false));
+        root.setOnDragOver(e -> {
+            if (e.getDragboard().hasFiles()) e.acceptTransferModes(TransferMode.COPY);
+            e.consume();
+        });
+        root.setOnDragDropped(e -> {
+            List<File> dropped = e.getDragboard().getFiles();
+            boolean ok = dropped != null && !dropped.isEmpty();
+            dropHint.setVisible(false);
+            if (ok) addFiles(dropped);
+            e.setDropCompleted(ok);
+            e.consume();
+        });
         javafx.geometry.Rectangle2D screen = javafx.stage.Screen.getPrimary().getVisualBounds();
         Scene scene = new Scene(root, Math.min(1320, screen.getWidth() - 40), Math.min(900, screen.getHeight() - 40));
         scene.getStylesheets().add(PixelKit.stylesheet());
+        scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            if (dialogLayer.isVisible() && e.getCode() == KeyCode.ESCAPE) {
+                closeDialog();
+                e.consume();
+            }
+        });
 
         stage.initStyle(StageStyle.UNDECORATED);
         stage.setTitle("HydrANN");
         stage.getIcons().add(PixelKit.image("mascot_44"));
-        stage.setMinWidth(Math.min(1060, screen.getWidth() - 40));
+        stage.setMinWidth(Math.min(1140, screen.getWidth() - 40));
         stage.setMinHeight(Math.min(740, screen.getHeight() - 40));
+        ctx.window = stage;
         stage.setScene(scene);
         stage.show();
 
@@ -316,7 +364,7 @@ public class HydraApp extends Application {
             case "library" -> library;
             case "lab" -> lab;
             case "settings" -> settings;
-            default -> home;
+            default -> homeHost;
         };
         viewHost.getChildren().setAll(v);
         for (Toggle t : navGroup.getToggles()) {
@@ -361,21 +409,125 @@ public class HydraApp extends Application {
         poll();
     }
 
+    // ------------------------------------------------------------------ library changes
+
     private void rescan() {
         SearchBackend b = ctx.backend;
-        if (b == null) return;
-        showToast("Scanning your library for changes...");
+        if (b == null || ctx.busy.get()) return;
+        beginBusy("Scanning your library...");
         worker.execute(() -> {
             try {
                 b.rescan();
-                Platform.runLater(() -> {
-                    showToast("Library is up to date.");
-                    poll();
-                });
+                Platform.runLater(() -> finish("Library is up to date."));
             } catch (Exception e) {
-                Platform.runLater(() -> showToast("Scan failed: " + e.getMessage()));
+                Platform.runLater(() -> finish("Scan failed: " + e.getMessage()));
             }
         });
+    }
+
+    private void pickFiles() {
+        FileChooser fc = new FileChooser();
+        fc.setTitle("Add PDFs to your library");
+        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("PDF documents", "*.pdf"));
+        List<File> files = fc.showOpenMultipleDialog(stage);
+        if (files != null && !files.isEmpty()) addFiles(files);
+    }
+
+    void addFiles(List<File> files) {
+        SearchBackend b = ctx.backend;
+        if (b == null) return;
+        if (ctx.busy.get()) {
+            showToast("Still working on the last change. Try again in a moment.");
+            return;
+        }
+        List<Path> paths = files.stream().map(File::toPath).toList();
+        beginBusy(paths.size() == 1 ? "Reading " + paths.get(0).getFileName() + "..." : "Reading " + paths.size() + " PDFs...");
+        worker.execute(() -> {
+            try {
+                SearchBackend.AddResult r = b.addDocuments(paths);
+                Platform.runLater(() -> finish(describe(r)));
+            } catch (Exception e) {
+                Platform.runLater(() -> finish("Could not add: " + e.getMessage()));
+            }
+        });
+    }
+
+    void deleteDoc(SearchBackend.DocInfo doc) {
+        SearchBackend b = ctx.backend;
+        if (b == null || ctx.busy.get()) return;
+        confirm("Delete this PDF?",
+                doc.fileName() + "\n\nIt leaves your library folder (the Recycle Bin, when your system has one) "
+                        + "and its " + doc.chunks() + " passages stop appearing in search.",
+                "Delete", () -> {
+                    beginBusy("Removing " + doc.fileName() + "...");
+                    worker.execute(() -> {
+                        try {
+                            String how = b.deleteDocument(doc.path());
+                            Platform.runLater(() -> finish(doc.fileName() + " " + how + "."));
+                        } catch (Exception e) {
+                            Platform.runLater(() -> finish("Could not delete: " + e.getMessage()));
+                        }
+                    });
+                });
+    }
+
+    private static String describe(SearchBackend.AddResult r) {
+        String done = r.added() == 0 ? "Nothing new was added"
+                : r.added() + (r.added() == 1 ? " PDF" : " PDFs") + " added and searchable";
+        return r.skipped().isEmpty() ? done + "." : done + ". Skipped: " + String.join(", ", r.skipped()) + ".";
+    }
+
+    private void beginBusy(String text) {
+        ctx.busy.set(true);
+        ctx.mascotLine.set(text.length() > 28 ? "Reading..." : text);
+        toastTimer.stop();
+        toast.setText(text);
+        toast.setVisible(true);
+    }
+
+    private void finish(String message) {
+        ctx.busy.set(false);
+        ctx.mascotLine.set("Ready to search!");
+        showToast(message);
+        poll();
+    }
+
+    // ------------------------------------------------------------------ confirm dialog
+
+    private void confirm(String title, String message, String confirmLabel, Runnable onConfirm) {
+        Label heading = PixelKit.label(title, "dialog-title");
+        Label body = PixelKit.label(message, "lab-explain");
+        body.setWrapText(true);
+
+        Button cancel = new Button("Cancel");
+        cancel.getStyleClass().add("light-button");
+        cancel.setOnAction(e -> closeDialog());
+        Button ok = new Button(confirmLabel);
+        ok.setGraphic(PixelKit.sprite("icon_trash_light"));
+        ok.setGraphicTextGap(8);
+        ok.getStyleClass().add("danger-button");
+        ok.setOnAction(e -> {
+            closeDialog();
+            onConfirm.run();
+        });
+        HBox buttons = new HBox(12, PixelKit.hGrow(), cancel, ok);
+        buttons.setAlignment(Pos.CENTER_RIGHT);
+
+        HBox head = new HBox(14, PixelKit.sprite("mascot_44"), heading);
+        head.setAlignment(Pos.CENTER_LEFT);
+        VBox box = new VBox(16, head, body, buttons);
+        box.getStyleClass().add("pixel-panel");
+        box.setMaxWidth(480);
+        box.setMaxHeight(Region.USE_PREF_SIZE);
+
+        dialogLayer.getChildren().setAll(box);
+        dialogLayer.setVisible(true);
+        cancel.requestFocus();                       // the safe choice is the default
+    }
+
+    private void closeDialog() {
+        dialogLayer.setVisible(false);
+        dialogLayer.getChildren().clear();
     }
 
     private void showToast(String text) {
@@ -392,6 +544,10 @@ public class HydraApp extends Application {
 
     HomeView home() {
         return home;
+    }
+
+    SearchBackend backend() {
+        return ctx.backend;
     }
 
     @Override

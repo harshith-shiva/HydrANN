@@ -1,5 +1,6 @@
 package com.hydrann.ui;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -27,6 +28,9 @@ public interface SearchBackend extends AutoCloseable {
                      String lastDecision, long lastDecisionAtMs,
                      List<String> scoreboard, List<String> events) {}
 
+    /** Outcome of adding files: how many were indexed and why any were skipped. */
+    record AddResult(int added, List<String> skipped) {}
+
     /** Runs a semantic query. {@code exact = true} bypasses the ANN head and scans everything. */
     Outcome search(String query, int k, boolean exact) throws Exception;
 
@@ -35,6 +39,12 @@ public interface SearchBackend extends AutoCloseable {
     List<DocInfo> documents();
 
     HydraInfo hydra();
+
+    /** Copies PDFs into the library folder and indexes them. Non-PDFs and duplicates are skipped. */
+    AddResult addDocuments(List<Path> files) throws Exception;
+
+    /** Removes a PDF from the library folder and from search. Returns how it was removed. */
+    String deleteDocument(String path) throws Exception;
 
     /** Looks for new, changed or removed PDFs and updates the index. */
     void rescan() throws Exception;

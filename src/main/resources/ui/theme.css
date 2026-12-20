@@ -226,6 +226,36 @@
 }
 .small-button:hover { -fx-background-color: -ink, -ink, -g4, -g4, #11502b, #11502b; }
 
+.small-button:disabled { -fx-opacity: 0.5; }
+
+.danger-button {
+    -fx-background-color: #6f2a0e, #6f2a0e, #d0703a, #d0703a, #8a3512, #8a3512;
+    -fx-background-insets: 0 2 0 2, 2 0 2 0, 2 4 2 4, 4 2 4 2, 3 6 3 6, 6 3 6 3;
+    -fx-background-radius: 0;
+    -fx-padding: 8 16;
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #fbe9c8;
+    -fx-cursor: hand;
+}
+.danger-button:hover { -fx-background-color: #6f2a0e, #6f2a0e, #e08a50, #e08a50, #a2421a, #a2421a; }
+.danger-button:disabled { -fx-opacity: 0.5; }
+
+.light-button {
+    -fx-background-color: -g2, -g2, #eef7c0, #eef7c0;
+    -fx-background-insets: 0 2 0 2, 2 0 2 0, 2 4 2 4, 4 2 4 2;
+    -fx-background-radius: 0;
+    -fx-padding: 8 22;
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -ink;
+    -fx-cursor: hand;
+}
+.light-button:hover { -fx-background-color: -g3, -g3, #f6fbd3, #f6fbd3; }
+
+.dialog-scrim { -fx-background-color: rgba(19, 70, 39, 0.55); }
+.dialog-title { -fx-font-size: 24px; -fx-font-weight: bold; }
+
 .try-label { -fx-font-size: 17px; -fx-font-weight: bold; }
 
 .chip {
@@ -308,7 +338,7 @@
 /* ------------------------------------------------------------ status column */
 
 .stat-row {
-    -fx-padding: 4 0 4 0;
+    -fx-padding: 2 0 2 0;
     -fx-border-color: transparent transparent #d0e47e transparent;
     -fx-border-width: 0 0 2 0;
 }
